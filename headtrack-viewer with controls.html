@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>HEAD·TRACK 3D VIEWER</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/face_mesh.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js" crossorigin="anonymous"></script>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box;}
+:root{
+  --bg:#050810;--border:#1a2540;
+  --cyan:#00e5ff;--purple:#7b2fff;--pink:#ff2d78;
+  --text:#c8d8f0;--dim:#3a506a;
+  --panel:rgba(6,9,18,.98);
+  --glow:0 0 18px rgba(0,229,255,.45);
+  --glow-sm:0 0 8px rgba(0,229,255,.3);
+}
+html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:'Share Tech Mono',monospace;}
+body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,229,255,.012) 2px,rgba(0,229,255,.012) 4px);pointer-events:none;z-index:300;}
+body.no-scanlines::before{display:none;}
+body::after{content:'';position:fixed;inset:14px;border:1px solid rgba(0,229,255,.07);pointer-events:none;z-index:299;}
+
+#app{width:100vw;height:100vh;position:relative;}
+#glcanvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
+#bgcanvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:0;}
+#glcanvas{z-index:1;}
+
+/* header */
+#hdr{position:absolute;top:22px;left:50%;transform:translateX(-50%);z-index:10;text-align:center;white-space:nowrap;}
+#hdr h1{font-family:'Orbitron',sans-serif;font-weight:900;font-size:clamp(11px,1.7vw,17px);letter-spacing:.35em;color:var(--cyan);text-shadow:var(--glow);}
+#hdr .sub{font-size:8px;letter-spacing:.2em;color:var(--dim);margin-top:3px;}
+
+/* corners */
+.crn{position:absolute;width:36px;height:36px;z-index:10;opacity:.55;}
+.crn svg{width:100%;height:100%;}
+.crn-tl{top:22px;left:22px;}.crn-tr{top:22px;right:22px;transform:scaleX(-1);}
+.crn-bl{bottom:22px;left:22px;transform:scaleY(-1);}.crn-br{bottom:22px;right:22px;transform:scale(-1);}
+
+/* status panels */
+.side-panel{position:absolute;z-index:10;display:flex;flex-direction:column;gap:8px;width:128px;}
+#panel-left{left:22px;top:50%;transform:translateY(-50%);}
+#panel-right{right:22px;top:50%;transform:translateY(-50%);}
+.pblock{background:rgba(11,15,26,.92);border:1px solid var(--border);border-left:3px solid var(--cyan);padding:6px 10px;}
+.plabel{font-size:7px;letter-spacing:.22em;color:var(--dim);text-transform:uppercase;margin-bottom:2px;}
+.pval{font-size:12px;color:var(--cyan);text-shadow:var(--glow-sm);}
+.pval.purple{color:var(--purple)}.pval.pink{color:var(--pink)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:middle;background:var(--pink);box-shadow:0 0 5px var(--pink);transition:all .3s;}
+.dot.on{background:var(--cyan);box-shadow:0 0 7px var(--cyan);animation:blink 1.4s ease-in-out infinite;}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+
+/* bottom bar */
+#botbar{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);z-index:10;display:flex;gap:14px;align-items:center;white-space:nowrap;}
+.btag{font-size:8px;letter-spacing:.16em;color:var(--dim);}
+.btag b{color:var(--text);font-weight:normal;}
+.bdiv{width:1px;height:16px;background:var(--border);}
+
+/* crosshair */
+#xh-v,#xh-h{position:absolute;top:50%;left:50%;pointer-events:none;z-index:5;background:rgba(0,229,255,.12);}
+#xh-v{width:1px;height:40px;transform:translate(-50%,-50%);}
+#xh-h{width:40px;height:1px;transform:translate(-50%,-50%);}
+
+/* webcam */
+#webcam{position:absolute;bottom:52px;left:22px;z-index:15;width:90px;height:68px;opacity:.25;border:1px solid var(--border);display:none;object-fit:cover;transform:scaleX(-1);}
+#webcam.show{display:block;}
+
+/* top-right buttons */
+.topbtn{position:absolute;z-index:20;background:rgba(11,15,26,.92);border:1px solid var(--border);color:var(--dim);font-family:'Share Tech Mono',monospace;font-size:8px;letter-spacing:.16em;padding:7px 11px;cursor:pointer;text-transform:uppercase;white-space:nowrap;}
+.topbtn:hover{border-color:var(--cyan);color:var(--cyan);}
+#settingsbtn{top:22px;right:22px;}
+#loadnewbtn{top:56px;right:22px;display:none;align-items:center;gap:6px;}
+#loadnewbtn.show{display:flex;}
+#loadnewbtn input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;}
+#modebtn{bottom:52px;right:22px;}
+
+/* error */
+#errmsg{position:absolute;bottom:80px;left:50%;transform:translateX(-50%);z-index:50;background:rgba(255,45,120,.12);border:1px solid var(--pink);color:var(--pink);font-size:9px;letter-spacing:.15em;padding:10px 20px;display:none;max-width:80vw;text-align:center;line-height:1.8;}
+
+/* ═══════════════ SETTINGS PANEL ═══════════════ */
+#settings{
+  position:fixed;top:0;right:0;bottom:0;width:300px;
+  background:var(--panel);border-left:1px solid var(--border);
+  z-index:200;display:flex;flex-direction:column;
+  transform:translateX(100%);transition:transform .28s cubic-bezier(.4,0,.2,1);
+}
+#settings.open{transform:translateX(0);}
+#settings-header{padding:16px 18px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;}
+#settings-header h2{font-family:'Orbitron',sans-serif;font-size:10px;letter-spacing:.3em;color:var(--cyan);text-shadow:var(--glow-sm);}
+#settings-close{background:none;border:1px solid var(--border);color:var(--dim);font-family:'Share Tech Mono',monospace;font-size:9px;padding:4px 9px;cursor:pointer;}
+#settings-close:hover{border-color:var(--pink);color:var(--pink);}
+#settings-body{overflow-y:auto;flex:1;padding-bottom:40px;}
+#settings-body::-webkit-scrollbar{width:3px;}
+#settings-body::-webkit-scrollbar-thumb{background:var(--border);}
+
+/* section */
+.sec{border-bottom:1px solid var(--border);}
+.sec-hdr{padding:10px 18px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none;}
+.sec-hdr:hover{background:rgba(0,229,255,.03);}
+.sec-title{font-size:8px;letter-spacing:.25em;color:var(--cyan);text-transform:uppercase;}
+.sec-arr{font-size:8px;color:var(--dim);transition:transform .18s;}
+.sec-arr.open{transform:rotate(90deg);}
+.sec-body{padding:2px 18px 12px;display:none;}
+.sec-body.open{display:block;}
+
+/* controls */
+.ctrl{display:flex;align-items:center;gap:8px;margin-bottom:9px;}
+.ctrl:last-child{margin-bottom:0;}
+.clabel{font-size:7px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase;width:86px;flex-shrink:0;}
+.cval{font-size:9px;color:var(--cyan);width:34px;text-align:right;flex-shrink:0;}
+.divlabel{font-size:7px;letter-spacing:.18em;color:var(--dim);margin:9px 0 7px;opacity:.55;text-transform:uppercase;}
+
+/* slider */
+input[type=range]{flex:1;-webkit-appearance:none;appearance:none;height:2px;background:var(--border);outline:none;cursor:pointer;}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;border-radius:50%;background:var(--cyan);box-shadow:0 0 5px rgba(0,229,255,.5);cursor:pointer;}
+
+/* toggle */
+.toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer;}
+.toggle-track{width:30px;height:15px;border-radius:8px;background:var(--border);position:relative;transition:background .2s;flex-shrink:0;}
+.toggle-thumb{width:11px;height:11px;border-radius:50%;background:#2a3a50;position:absolute;top:2px;left:2px;transition:all .2s;}
+.toggle input{display:none;}
+.toggle input:checked~.toggle-track{background:rgba(0,229,255,.28);}
+.toggle input:checked~.toggle-track .toggle-thumb{left:17px;background:var(--cyan);box-shadow:0 0 5px rgba(0,229,255,.6);}
+.toggle-lbl{font-size:7px;letter-spacing:.14em;color:var(--dim);text-transform:uppercase;}
+
+/* colour */
+input[type=color]{width:26px;height:19px;border:1px solid var(--border);background:none;cursor:pointer;padding:0;flex-shrink:0;}
+
+/* mini btn */
+.mini-btn{font-family:'Share Tech Mono',monospace;font-size:7px;letter-spacing:.12em;color:var(--dim);background:none;border:1px solid var(--border);padding:4px 8px;cursor:pointer;text-transform:uppercase;}
+.mini-btn:hover{border-color:var(--cyan);color:var(--cyan);}
+
+/* select */
+.csel{flex:1;background:#080e1a;border:1px solid var(--border);color:var(--text);font-family:'Share Tech Mono',monospace;font-size:8px;padding:4px 6px;cursor:pointer;letter-spacing:.1em;outline:none;}
+
+/* bg image drop */
+#bgdrop{border:1px dashed var(--border);padding:11px;text-align:center;font-size:7px;letter-spacing:.14em;color:var(--dim);cursor:pointer;position:relative;margin-bottom:8px;}
+#bgdrop:hover{border-color:var(--cyan);color:var(--cyan);}
+#bgdrop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;}
+
+/* overlays */
+.overlay{position:absolute;inset:0;z-index:25;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;background:rgba(5,8,16,.93);}
+.overlay.hide{display:none;}
+.overlay h2{font-family:'Orbitron',sans-serif;font-size:clamp(14px,2vw,22px);letter-spacing:.3em;color:var(--cyan);text-shadow:var(--glow);}
+.tagline{font-size:9px;letter-spacing:.2em;color:var(--dim);text-align:center;line-height:2.1;}
+.btnrow{display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:center;}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-family:'Share Tech Mono',monospace;font-size:10px;letter-spacing:.22em;padding:13px 24px;cursor:pointer;background:transparent;text-transform:uppercase;border:none;position:relative;}
+.btn-primary{border:1px solid var(--cyan);color:var(--cyan);box-shadow:0 0 8px rgba(0,229,255,.15);}
+.btn-secondary{border:1px solid var(--border);color:var(--dim);}
+.btn-primary:hover{background:rgba(0,229,255,.07);}
+.btn-secondary:hover{border-color:var(--purple);color:var(--purple);}
+.hinttext{font-size:8px;color:var(--dim);letter-spacing:.14em;text-align:center;line-height:2.1;}
+.progwrap{width:220px;height:2px;background:var(--border);}
+.progbar{height:100%;background:var(--cyan);box-shadow:var(--glow-sm);animation:progscan 1.8s ease-in-out infinite;}
+@keyframes progscan{0%{width:0%}55%{width:70%}88%{width:94%}100%{width:100%}}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="bgcanvas"></canvas>
+  <canvas id="glcanvas"></canvas>
+  <video id="webcam" autoplay playsinline muted></video>
+  <div id="xh-v"></div><div id="xh-h"></div>
+
+  <div class="crn crn-tl"><svg viewBox="0 0 36 36" fill="none"><path d="M0 18L0 0L18 0" stroke="#00e5ff" stroke-width="1.5"/><circle cx="0" cy="0" r="2.5" fill="#00e5ff"/></svg></div>
+  <div class="crn crn-tr"><svg viewBox="0 0 36 36" fill="none"><path d="M0 18L0 0L18 0" stroke="#00e5ff" stroke-width="1.5"/><circle cx="0" cy="0" r="2.5" fill="#00e5ff"/></svg></div>
+  <div class="crn crn-bl"><svg viewBox="0 0 36 36" fill="none"><path d="M0 18L0 0L18 0" stroke="#00e5ff" stroke-width="1.5"/><circle cx="0" cy="0" r="2.5" fill="#00e5ff"/></svg></div>
+  <div class="crn crn-br"><svg viewBox="0 0 36 36" fill="none"><path d="M0 18L0 0L18 0" stroke="#00e5ff" stroke-width="1.5"/><circle cx="0" cy="0" r="2.5" fill="#00e5ff"/></svg></div>
+
+  <div id="hdr"><h1>HEAD·TRACK VIEWER</h1><div class="sub">nose tip · landmark [1] · webgl · mediapipe</div></div>
+
+  <div class="side-panel" id="panel-left">
+    <div class="pblock"><div class="plabel">FACE TRACK</div><div class="pval" id="p-face"><span class="dot" id="sdot"></span><span id="p-facestat">SCANNING</span></div></div>
+    <div class="pblock"><div class="plabel">NORM X</div><div class="pval purple" id="p-nx">——</div></div>
+    <div class="pblock"><div class="plabel">NORM Y</div><div class="pval pink" id="p-ny">——</div></div>
+    <div class="pblock"><div class="plabel">INPUT MODE</div><div class="pval" id="p-mode">INIT</div></div>
+  </div>
+
+  <div class="side-panel" id="panel-right">
+    <div class="pblock"><div class="plabel">ROT · X</div><div class="pval pink" id="p-rx">0.0°</div></div>
+    <div class="pblock"><div class="plabel">ROT · Y</div><div class="pval purple" id="p-ry">0.0°</div></div>
+    <div class="pblock"><div class="plabel">ROT MULT</div><div class="pval" id="p-rm">—</div></div>
+    <div class="pblock"><div class="plabel">LERP</div><div class="pval" id="p-lf">—</div></div>
+  </div>
+
+  <div id="botbar">
+    <div class="btag">MODEL <b id="p-model">NONE</b></div>
+    <div class="bdiv"></div>
+    <div class="btag">LANDMARK <b>INDEX 1</b></div>
+    <div class="bdiv"></div>
+    <div class="btag">ENGINE <b>WEBGL</b></div>
+  </div>
+
+  <button class="topbtn" id="settingsbtn">⚙ &nbsp;SETTINGS</button>
+  <label class="topbtn" id="loadnewbtn">⬡ &nbsp;LOAD MODEL<input type="file" accept=".gltf,.glb" id="fileinput2"/></label>
+  <button class="topbtn" id="modebtn">MOUSE / WEBCAM</button>
+  <div id="errmsg"></div>
+
+  <!-- ══════════════ SETTINGS PANEL ══════════════ -->
+  <div id="settings">
+    <div id="settings-header">
+      <h2>SETTINGS</h2>
+      <button id="settings-close">✕ CLOSE</button>
+    </div>
+    <div id="settings-body">
+
+      <!-- HEAD TRACKING -->
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">Head Tracking</span><span class="sec-arr open">▶</span></div>
+        <div class="sec-body open">
+          <div class="ctrl">
+            <span class="clabel">ENABLED</span>
+            <label class="toggle"><input type="checkbox" id="tog-tracking" checked><div class="toggle-track"><div class="toggle-thumb"></div></div></label>
+          </div>
+          <div class="ctrl"><span class="clabel">ROTATION</span><input type="range" id="sl-rotation" min="0" max="2" step="0.01" value="0.35"><span class="cval" id="v-rotation">0.35</span></div>
+          <div class="ctrl"><span class="clabel">PARALLAX</span><input type="range" id="sl-parallax" min="0" max="0.3" step="0.005" value="0.02"><span class="cval" id="v-parallax">0.020</span></div>
+          <div class="ctrl"><span class="clabel">SMOOTHING</span><input type="range" id="sl-lerp" min="0.02" max="1" step="0.01" value="0.30"><span class="cval" id="v-lerp">0.30</span></div>
+          <div class="ctrl"><span class="clabel">DEAD ZONE</span><input type="range" id="sl-deadzone" min="0" max="0.15" step="0.005" value="0.04"><span class="cval" id="v-deadzone">0.040</span></div>
+          <div class="ctrl">
+            <span class="clabel">AXIS X ROT</span>
+            <label class="toggle"><input type="checkbox" id="tog-axisx" checked><div class="toggle-track"><div class="toggle-thumb"></div></div></label>
+          </div>
+          <div class="ctrl">
+            <span class="clabel">AXIS Y ROT</span>
+            <label class="toggle"><input type="checkbox" id="tog-axisy" checked><div class="toggle-track"><div class="toggle-thumb"></div></div></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODEL TRANSFORM -->
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">Model Transform</span><span class="sec-arr">▶</span></div>
+        <div class="sec-body">
+          <div class="divlabel">INITIAL ROTATION</div>
+          <div class="ctrl"><span class="clabel">ROT X</span><input type="range" id="sl-rx" min="-180" max="180" step="1" value="0"><span class="cval" id="v-rx">0°</span></div>
+          <div class="ctrl"><span class="clabel">ROT Y</span><input type="range" id="sl-ry" min="-180" max="180" step="1" value="0"><span class="cval" id="v-ry">0°</span></div>
+          <div class="ctrl"><span class="clabel">ROT Z</span><input type="range" id="sl-rz" min="-180" max="180" step="1" value="0"><span class="cval" id="v-rz">0°</span></div>
+          <div class="divlabel">POSITION OFFSET</div>
+          <div class="ctrl"><span class="clabel">POS X</span><input type="range" id="sl-px" min="-2" max="2" step="0.01" value="0"><span class="cval" id="v-px">0.00</span></div>
+          <div class="ctrl"><span class="clabel">POS Y</span><input type="range" id="sl-py" min="-2" max="2" step="0.01" value="0"><span class="cval" id="v-py">0.00</span></div>
+          <div class="ctrl"><span class="clabel">POS Z</span><input type="range" id="sl-pz" min="-3" max="3" step="0.01" value="0"><span class="cval" id="v-pz">0.00</span></div>
+          <div class="divlabel">SCALE</div>
+          <div class="ctrl"><span class="clabel">SCALE</span><input type="range" id="sl-scale" min="0.1" max="3" step="0.01" value="1"><span class="cval" id="v-scale">1.00</span></div>
+          <div style="margin-top:10px;">
+            <button class="mini-btn" id="btn-resetxform">↺ RESET ALL TRANSFORMS</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LIGHTING -->
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">Lighting</span><span class="sec-arr">▶</span></div>
+        <div class="sec-body">
+          <div class="ctrl"><span class="clabel">MODEL COLOR</span><input type="color" id="col-model" value="#d9d1c7"></div>
+          <div class="divlabel">KEY LIGHT — warm, front-right</div>
+          <div class="ctrl"><span class="clabel">INTENSITY</span><input type="range" id="sl-key" min="0" max="2" step="0.01" value="1"><span class="cval" id="v-key">1.00</span></div>
+          <div class="ctrl"><span class="clabel">COLOR</span><input type="color" id="col-key" value="#f5f0e0"><span style="font-size:7px;color:var(--dim);letter-spacing:.1em">KEY</span></div>
+          <div class="divlabel">FILL LIGHT — cool, left</div>
+          <div class="ctrl"><span class="clabel">INTENSITY</span><input type="range" id="sl-fill" min="0" max="2" step="0.01" value="1"><span class="cval" id="v-fill">1.00</span></div>
+          <div class="ctrl"><span class="clabel">COLOR</span><input type="color" id="col-fill" value="#667acc"><span style="font-size:7px;color:var(--dim);letter-spacing:.1em">FILL</span></div>
+          <div class="divlabel">RIM LIGHT — back edge</div>
+          <div class="ctrl"><span class="clabel">INTENSITY</span><input type="range" id="sl-rim" min="0" max="2" step="0.01" value="1"><span class="cval" id="v-rim">1.00</span></div>
+          <div class="ctrl"><span class="clabel">COLOR</span><input type="color" id="col-rim" value="#8cc0ff"><span style="font-size:7px;color:var(--dim);letter-spacing:.1em">RIM</span></div>
+          <div class="divlabel">AMBIENT</div>
+          <div class="ctrl"><span class="clabel">INTENSITY</span><input type="range" id="sl-amb" min="0" max="1" step="0.01" value="0.35"><span class="cval" id="v-amb">0.35</span></div>
+        </div>
+      </div>
+
+      <!-- RENDER -->
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">Render</span><span class="sec-arr">▶</span></div>
+        <div class="sec-body">
+          <div class="ctrl"><span class="clabel">SPECULAR</span><input type="range" id="sl-specular" min="0" max="2" step="0.01" value="1"><span class="cval" id="v-specular">1.00</span></div>
+          <div class="ctrl"><span class="clabel">SHININESS</span><input type="range" id="sl-shininess" min="1" max="256" step="1" value="64"><span class="cval" id="v-shininess">64</span></div>
+          <div class="ctrl"><span class="clabel">RIM WIDTH</span><input type="range" id="sl-rimwidth" min="1" max="8" step="0.1" value="4"><span class="cval" id="v-rimwidth">4.0</span></div>
+          <div class="ctrl">
+            <span class="clabel">WIREFRAME</span>
+            <label class="toggle"><input type="checkbox" id="tog-wire"><div class="toggle-track"><div class="toggle-thumb"></div></div></label>
+          </div>
+          <div class="ctrl">
+            <span class="clabel">BACKFACES</span>
+            <label class="toggle"><input type="checkbox" id="tog-backface"><div class="toggle-track"><div class="toggle-thumb"></div></div></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- BACKGROUND -->
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">Background</span><span class="sec-arr">▶</span></div>
+        <div class="sec-body">
+          <div class="ctrl">
+            <span class="clabel">TYPE</span>
+            <select id="sel-bgtype" class="csel">
+              <option value="color">SOLID COLOR</option>
+              <option value="gradient">GRADIENT</option>
+              <option value="image">IMAGE</option>
+            </select>
+          </div>
+          <div id="bg-color-ctrl" class="ctrl"><span class="clabel">COLOR</span><input type="color" id="col-bg" value="#050810"></div>
+          <div id="bg-gradient-ctrl" style="display:none">
+            <div class="ctrl"><span class="clabel">FROM</span><input type="color" id="col-bg-from" value="#050810"></div>
+            <div class="ctrl"><span class="clabel">TO</span><input type="color" id="col-bg-to" value="#0a1428"></div>
+            <div class="ctrl"><span class="clabel">ANGLE</span><input type="range" id="sl-bg-angle" min="0" max="360" step="1" value="145"><span class="cval" id="v-bg-angle">145°</span></div>
+          </div>
+          <div id="bg-image-ctrl" style="display:none">
+            <div id="bgdrop">DROP IMAGE OR CLICK<input type="file" accept="image/*" id="bg-file"></div>
+            <div class="ctrl"><span class="clabel">OPACITY</span><input type="range" id="sl-bg-opacity" min="0" max="1" step="0.01" value="1"><span class="cval" id="v-bg-opacity">1.00</span></div>
+            <div class="ctrl"><span class="clabel">BLUR</span><input type="range" id="sl-bg-blur" min="0" max="20" step="0.5" value="0"><span class="cval" id="v-bg-blur">0px</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- UI -->
+      <div class="sec">
+        <div class="sec-hdr"><span class="sec-title">Interface</span><span class="sec-arr">▶</span></div>
+        <div class="sec-body">
+          <div class="ctrl"><span class="clabel">SCANLINES</span><label class="toggle"><input type="checkbox" id="tog-scanlines" checked><div class="toggle-track"><div class="toggle-thumb"></div></div></label></div>
+          <div class="ctrl"><span class="clabel">HUD PANELS</span><label class="toggle"><input type="checkbox" id="tog-hud" checked><div class="toggle-track"><div class="toggle-thumb"></div></div></label></div>
+          <div class="ctrl"><span class="clabel">CROSSHAIR</span><label class="toggle"><input type="checkbox" id="tog-xhair" checked><div class="toggle-track"><div class="toggle-thumb"></div></div></label></div>
+          <div class="ctrl"><span class="clabel">FRAME BORDER</span><label class="toggle"><input type="checkbox" id="tog-border" checked><div class="toggle-track"><div class="toggle-thumb"></div></div></label></div>
+          <div class="ctrl"><span class="clabel">CORNERS</span><label class="toggle"><input type="checkbox" id="tog-corners" checked><div class="toggle-track"><div class="toggle-thumb"></div></div></label></div>
+        </div>
+      </div>
+
+    </div>
+  </div><!-- /settings -->
+
+  <!-- overlays -->
+  <div class="overlay" id="ov-load">
+    <h2>3D MODEL VIEWER</h2>
+    <div class="tagline">Move your head to see the model as if it's right there.<br>Nose-tip tracked via MediaPipe Face Mesh (landmark #1).</div>
+    <div class="btnrow">
+      <label class="btn btn-primary">⬡ &nbsp;BROWSE .GLB / .GLTF<input type="file" accept=".gltf,.glb" id="fileinput" style="position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%"/></label>
+      <button class="btn btn-secondary" id="demobtn">⬟ &nbsp;LOAD DEMO</button>
+    </div>
+    <div class="hinttext">.GLB (self-contained) or .GLTF + .BIN in the same folder<br>Select the .gltf — the .bin is fetched automatically</div>
+  </div>
+  <div class="overlay hide" id="ov-loading">
+    <div style="font-size:9px;letter-spacing:.28em;color:var(--dim);text-transform:uppercase">PARSING GEOMETRY…</div>
+    <div class="progwrap"><div class="progbar"></div></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+function showError(msg){const el=$('errmsg');el.innerHTML=msg;el.style.display='block';setTimeout(()=>el.style.display='none',8000);}
+function hexToRgb(h){return[parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255];}
+
+// ═══════════════════════════════════════════════════════════════
+// Live config — all controls write into this object
+// ═══════════════════════════════════════════════════════════════
+const cfg={
+  trackingOn:true, rotMult:0.35, parallax:0.02, lerp:0.30, deadZone:0.04,
+  axisX:true, axisY:true,
+  mRx:0,mRy:0,mRz:0, mPx:0,mPy:0,mPz:0, mScale:1,
+  keyInt:1, keyCol:[1.00,0.94,0.88],
+  fillInt:1, fillCol:[0.40,0.47,0.80],
+  rimInt:1,  rimCol:[0.55,0.75,1.00],
+  ambInt:0.35, modelCol:[0.85,0.82,0.78],
+  specMult:1, shininess:64, rimWidth:4,
+  wireframe:false, backfaces:false,
+  bgType:'color', bgColor:[0.02,0.031,0.063],
+  bgFrom:'#050810', bgTo:'#0a1428', bgAngle:145,
+  bgImage:null, bgOpacity:1, bgBlur:0,
+};
+
+// ═══════════════════════════════════════════════════════════════
+// WebGL
+// ═══════════════════════════════════════════════════════════════
+const canvas=$('glcanvas');
+const gl=canvas.getContext('webgl',{alpha:true})||canvas.getContext('experimental-webgl',{alpha:true});
+if(!gl)showError('WebGL not supported');
+
+const VS=`
+attribute vec3 aPos;attribute vec3 aNorm;
+uniform mat4 uMVP;uniform mat4 uModel;
+varying vec3 vNorm;varying vec3 vPos;
+void main(){
+  vNorm=mat3(uModel)*aNorm;
+  vPos=(uModel*vec4(aPos,1.0)).xyz;
+  gl_Position=uMVP*vec4(aPos,1.0);
+}`;
+const FS=`
+precision mediump float;
+varying vec3 vNorm;varying vec3 vPos;
+uniform vec3 uCamPos,uModelCol,uKeyCol,uFillCol,uRimLCol;
+uniform float uKeyInt,uFillInt,uRimLInt,uAmbInt,uSpecMult,uShininess,uRimWidth;
+vec3 bp(vec3 N,vec3 V,vec3 Ld,vec3 Lc,float di,float si,float sh){
+  vec3 L=normalize(Ld),H=normalize(L+V);
+  return Lc*(max(dot(N,L),0.)*di+pow(max(dot(N,H),0.),sh)*si*uSpecMult);
+}
+void main(){
+  vec3 N=normalize(vNorm),V=normalize(uCamPos-vPos);
+  vec3 c=uModelCol*(uAmbInt
+    +bp(N,V,vec3(4.,6.,5.),  uKeyCol, .75*uKeyInt, .6*uKeyInt,  uShininess)
+    +bp(N,V,vec3(-5.,2.,3.), uFillCol,.25*uFillInt,.05*uFillInt,16.)
+    +bp(N,V,vec3(0.,-4.,-5.),uRimLCol,.18*uRimLInt,.15*uRimLInt,32.))
+    +uRimLCol*pow(1.-max(dot(N,V),0.),uRimWidth)*.35*uRimLInt;
+  gl_FragColor=vec4(pow(clamp(c,0.,1.),vec3(.4545)),1.);
+}`;
+
+function mkShader(t,s){const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(sh));return sh;}
+const prog=gl.createProgram();
+gl.attachShader(prog,mkShader(gl.VERTEX_SHADER,VS));
+gl.attachShader(prog,mkShader(gl.FRAGMENT_SHADER,FS));
+gl.linkProgram(prog);
+gl.enable(gl.DEPTH_TEST);
+
+function resizeGL(){canvas.width=window.innerWidth*devicePixelRatio;canvas.height=window.innerHeight*devicePixelRatio;gl.viewport(0,0,canvas.width,canvas.height);}
+resizeGL();window.addEventListener('resize',resizeGL);
+
+// mat4
+const m4id=()=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+function m4mul(a,b){const o=new Float32Array(16);for(let r=0;r<4;r++)for(let c=0;c<4;c++){let s=0;for(let k=0;k<4;k++)s+=a[r+k*4]*b[k+c*4];o[r+c*4]=s;}return o;}
+const m4p=(f,a,n,fa)=>{const t=Math.tan(f/2);return new Float32Array([1/(a*t),0,0,0,0,1/t,0,0,0,0,(fa+n)/(n-fa),-1,0,0,2*fa*n/(n-fa),0]);};
+function m4rx(a){const c=Math.cos(a),s=Math.sin(a);return new Float32Array([1,0,0,0,0,c,s,0,0,-s,c,0,0,0,0,1]);}
+function m4ry(a){const c=Math.cos(a),s=Math.sin(a);return new Float32Array([c,0,-s,0,0,1,0,0,s,0,c,0,0,0,0,1]);}
+function m4rz(a){const c=Math.cos(a),s=Math.sin(a);return new Float32Array([c,s,0,0,-s,c,0,0,0,0,1,0,0,0,0,1]);}
+function m4t(x,y,z){const m=m4id();m[12]=x;m[13]=y;m[14]=z;return m;}
+function m4s(s){const m=m4id();m[0]=m[5]=m[10]=s;return m;}
+
+// uniforms
+const U={
+  MVP:gl.getUniformLocation(prog,'uMVP'),
+  Model:gl.getUniformLocation(prog,'uModel'),
+  Cam:gl.getUniformLocation(prog,'uCamPos'),
+  MCol:gl.getUniformLocation(prog,'uModelCol'),
+  KCol:gl.getUniformLocation(prog,'uKeyCol'),KInt:gl.getUniformLocation(prog,'uKeyInt'),
+  FCol:gl.getUniformLocation(prog,'uFillCol'),FInt:gl.getUniformLocation(prog,'uFillInt'),
+  RCol:gl.getUniformLocation(prog,'uRimLCol'),RInt:gl.getUniformLocation(prog,'uRimLInt'),
+  AInt:gl.getUniformLocation(prog,'uAmbInt'),
+  Spec:gl.getUniformLocation(prog,'uSpecMult'),
+  Shin:gl.getUniformLocation(prog,'uShininess'),
+  RimW:gl.getUniformLocation(prog,'uRimWidth'),
+};
+const aPos=gl.getAttribLocation(prog,'aPos');
+const aNorm=gl.getAttribLocation(prog,'aNorm');
+
+// ═══════════════════════════════════════════════════════════════
+// Mesh management
+// ═══════════════════════════════════════════════════════════════
+let sceneMeshes=[],wireMeshes=[];
+
+function uploadMeshes(parsed){
+  sceneMeshes.forEach(m=>{gl.deleteBuffer(m.pb);gl.deleteBuffer(m.nb);if(m.ib)gl.deleteBuffer(m.ib);});
+  wireMeshes.forEach(m=>gl.deleteBuffer(m.buf));
+  sceneMeshes=parsed.map(({pos,norm,idx})=>{
+    const pb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,pb);gl.bufferData(gl.ARRAY_BUFFER,pos,gl.STATIC_DRAW);
+    const nb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,nb);gl.bufferData(gl.ARRAY_BUFFER,norm,gl.STATIC_DRAW);
+    let ib=null,count,indexed=false;
+    if(idx){ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);count=idx.length;indexed=true;}else count=pos.length/3;
+    return{pb,nb,ib,count,indexed};
+  });
+  // Build wireframe
+  wireMeshes=parsed.map(({pos,idx})=>{
+    const edges=new Set();
+    const ae=(a,b)=>edges.add(Math.min(a,b)*100000+Math.max(a,b));
+    if(idx){for(let i=0;i<idx.length;i+=3){ae(idx[i],idx[i+1]);ae(idx[i+1],idx[i+2]);ae(idx[i+2],idx[i]);}}
+    else{for(let i=0;i<pos.length/3;i+=3){ae(i,i+1);ae(i+1,i+2);ae(i+2,i);}}
+    const pts=[];
+    edges.forEach(k=>{const b=Math.floor(k/100000),a=k%100000;pts.push(pos[a*3],pos[a*3+1],pos[a*3+2],pos[b*3],pos[b*3+1],pos[b*3+2]);});
+    const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(pts),gl.STATIC_DRAW);
+    return{buf,count:pts.length/3};
+  });
+}
+
+// flat normal buffer for wireframe
+const flatNB=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,flatNB);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(600000),gl.STATIC_DRAW);
+
+// geometry builders
+function buildIco(r,d){
+  const φ=(1+Math.sqrt(5))/2;
+  let V=[[-1,φ,0],[1,φ,0],[-1,-φ,0],[1,-φ,0],[0,-1,φ],[0,1,φ],[0,-1,-φ],[0,1,-φ],[φ,0,-1],[φ,0,1],[-φ,0,-1],[-φ,0,1]].map(v=>{const l=Math.hypot(...v);return v.map(x=>x/l);});
+  let F=[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+  const C={};function mid(a,b){const k=Math.min(a,b)*1000+Math.max(a,b);if(C[k]!==undefined)return C[k];const v=V[a].map((x,i)=>(x+V[b][i])/2);const l=Math.hypot(...v);V.push(v.map(x=>x/l));return C[k]=V.length-1;}
+  for(let i=0;i<d;i++)F=F.flatMap(([a,b,c])=>{const ab=mid(a,b),bc=mid(b,c),ca=mid(c,a);return[[a,ab,ca],[b,bc,ab],[c,ca,bc],[ab,bc,ca]];});
+  const p=[],n=[];F.forEach(([a,b,c])=>[a,b,c].forEach(i=>{p.push(...V[i].map(x=>x*r));n.push(...V[i]);}));
+  return{pos:new Float32Array(p),norm:new Float32Array(n),idx:null};
+}
+function buildTorus(R,r,sR=48,sr=12){
+  const p=[],n=[],i=[];
+  for(let a=0;a<=sR;a++){const u=a/sR*Math.PI*2;for(let b=0;b<=sr;b++){const v=b/sr*Math.PI*2;const x=(R+r*Math.cos(v))*Math.cos(u),y=r*Math.sin(v),z=(R+r*Math.cos(v))*Math.sin(u);p.push(x,y,z);const cx=R*Math.cos(u),cz=R*Math.sin(u),l=Math.hypot(x-cx,y,z-cz)||1;n.push((x-cx)/l,y/l,(z-cz)/l);}}
+  for(let a=0;a<sR;a++)for(let b=0;b<sr;b++){const q=a*(sr+1)+b,s=q+sr+1;i.push(q,s,q+1,s,s+1,q+1);}
+  return{pos:new Float32Array(p),norm:new Float32Array(n),idx:new Uint16Array(i)};
+}
+function rotGX(g,a){const c=Math.cos(a),s=Math.sin(a),rp=new Float32Array(g.pos.length),rn=new Float32Array(g.norm.length);for(let i=0;i<g.pos.length;i+=3){rp[i]=g.pos[i];rp[i+1]=c*g.pos[i+1]-s*g.pos[i+2];rp[i+2]=s*g.pos[i+1]+c*g.pos[i+2];rn[i]=g.norm[i];rn[i+1]=c*g.norm[i+1]-s*g.norm[i+2];rn[i+2]=s*g.norm[i+1]+c*g.norm[i+2];}return{...g,pos:rp,norm:rn};}
+
+function loadDemo(){
+  uploadMeshes([buildIco(0.75,2),rotGX(buildTorus(1.10,0.024),0),rotGX(buildTorus(1.23,0.024),Math.PI/2),rotGX(buildTorus(1.36,0.024),Math.PI/3)]);
+  $('p-model').textContent='DEMO SHAPE';$('ov-load').classList.add('hide');$('loadnewbtn').classList.add('show');
+}
+
+// ── GLTF/GLB parser ────────────────────────────────────────────
+function computeNormals(pos,idx){
+  const norm=new Float32Array(pos.length),tris=idx?idx.length:pos.length/3;
+  for(let i=0;i<tris;i+=3){
+    const ia=(idx?idx[i]:i)*3,ib=(idx?idx[i+1]:i+1)*3,ic=(idx?idx[i+2]:i+2)*3;
+    const ax=pos[ib]-pos[ia],ay=pos[ib+1]-pos[ia+1],az=pos[ib+2]-pos[ia+2],bx=pos[ic]-pos[ia],by=pos[ic+1]-pos[ia+1],bz=pos[ic+2]-pos[ia+2];
+    const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx;
+    [ia,ib,ic].forEach(k=>{norm[k]+=nx;norm[k+1]+=ny;norm[k+2]+=nz;});
+  }
+  for(let i=0;i<norm.length;i+=3){const l=Math.hypot(norm[i],norm[i+1],norm[i+2])||1;norm[i]/=l;norm[i+1]/=l;norm[i+2]/=l;}
+  return norm;
+}
+function pickBin(name){return new Promise((res,rej)=>{
+  const inp=document.createElement('input');inp.type='file';inp.accept='.bin';
+  const note=document.createElement('div');note.style.cssText='position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(5,8,16,.97);border:1px solid #00e5ff;color:#00e5ff;padding:20px 30px;font-family:Share Tech Mono,monospace;font-size:11px;letter-spacing:.15em;z-index:999;text-align:center;line-height:2';
+  note.innerHTML=`Needs external file:<br><b style="color:#fff">${name}</b><br>Please select it.`;document.body.appendChild(note);
+  inp.onchange=e=>{document.body.removeChild(note);const f=e.target.files[0];if(!f){rej(new Error('Cancelled'));return;}f.arrayBuffer().then(res).catch(rej);};
+  inp.oncancel=()=>{document.body.removeChild(note);rej(new Error('Cancelled'));};
+  setTimeout(()=>inp.click(),100);
+});}
+
+async function loadGLTF(file){
+  $('ov-load').classList.add('hide');$('ov-loading').classList.remove('hide');
+  try{
+    const buf=await file.arrayBuffer();let json,rb=[];
+    if(new DataView(buf).getUint32(0,true)===0x46546C67){
+      const dv=new DataView(buf);let off=12,bc=null;
+      while(off<dv.byteLength){const l=dv.getUint32(off,true),t=dv.getUint32(off+4,true);if(t===0x4E4F534A)json=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,off+8,l)));if(t===0x004E4942)bc=buf.slice(off+8,off+8+l);off+=8+l;}
+      if(bc)rb[0]=bc;
+    }else{
+      json=JSON.parse(new TextDecoder().decode(buf));
+      if(json.buffers)for(let i=0;i<json.buffers.length;i++){const b=json.buffers[i],u=b.uri||'';if(!u)continue;if(u.startsWith('data:')){const b64=u.split(',')[1],bn=atob(b64),by=new Uint8Array(bn.length);for(let j=0;j<bn.length;j++)by[j]=bn.charCodeAt(j);rb[i]=by.buffer;}else rb[i]=await pickBin(u);}
+    }
+    if(!json)throw new Error('Not a valid GLTF/GLB');
+    function gB(ai){const a=json.accessors[ai],bv=json.bufferViews[a.bufferView],src=rb[bv.buffer||0];if(!src)throw new Error(`Buffer ${bv.buffer} missing`);const bo=(bv.byteOffset||0)+(a.byteOffset||0),cc={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16}[a.type]||1,cnt=a.count*cc;if(a.componentType===5126)return new Float32Array(src,bo,cnt);if(a.componentType===5123)return new Uint16Array(src,bo,cnt);if(a.componentType===5125)return new Uint32Array(src,bo,a.count);return new Float32Array(src,bo,cnt);}
+    const parsed=[];
+    for(const mesh of(json.meshes||[]))for(const prim of(mesh.primitives||[])){try{
+      const pos=gB(prim.attributes.POSITION);
+      const norm=prim.attributes.NORMAL!==undefined?gB(prim.attributes.NORMAL):computeNormals(pos,prim.indices!==undefined?gB(prim.indices):null);
+      const ir=prim.indices!==undefined?gB(prim.indices):null,idx=ir?new Uint16Array(Array.from(ir)):null;
+      let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,z0=Infinity,z1=-Infinity;
+      for(let i=0;i<pos.length;i+=3){if(pos[i]<x0)x0=pos[i];if(pos[i]>x1)x1=pos[i];if(pos[i+1]<y0)y0=pos[i+1];if(pos[i+1]>y1)y1=pos[i+1];if(pos[i+2]<z0)z0=pos[i+2];if(pos[i+2]>z1)z1=pos[i+2];}
+      const cx=(x0+x1)/2,cy=(y0+y1)/2,cz=(z0+z1)/2,sc=2/(Math.max(x1-x0,y1-y0,z1-z0)||1);
+      const sp=new Float32Array(pos.length);for(let i=0;i<pos.length;i+=3){sp[i]=(pos[i]-cx)*sc;sp[i+1]=(pos[i+1]-cy)*sc;sp[i+2]=(pos[i+2]-cz)*sc;}
+      parsed.push({pos:sp,norm,idx});
+    }catch(e){console.warn('Skipping prim:',e.message);}}
+    if(!parsed.length)throw new Error('No renderable geometry found');
+    uploadMeshes(parsed);
+    $('p-model').textContent=file.name.length>16?file.name.slice(0,14)+'…':file.name;
+    $('ov-loading').classList.add('hide');$('loadnewbtn').classList.add('show');
+  }catch(e){console.error(e);$('ov-loading').classList.add('hide');$('ov-load').classList.remove('hide');showError(e.message);}
+}
+
+$('fileinput').addEventListener('change',e=>{const f=e.target.files[0];if(f)loadGLTF(f);e.target.value='';});
+$('fileinput2').addEventListener('change',e=>{const f=e.target.files[0];if(f)loadGLTF(f);e.target.value='';});
+$('demobtn').addEventListener('click',loadDemo);
+
+// ═══════════════════════════════════════════════════════════════
+// Tracking
+// ═══════════════════════════════════════════════════════════════
+const st={trx:0,try:0,tpx:0,tpy:0,crx:0,cry:0,cpx:0,cpy:0};
+let inputMode='webcam';
+
+function setTracking(nx,ny){
+  if(!cfg.trackingOn)return;
+  const ax=Math.abs(nx)<cfg.deadZone?0:nx-Math.sign(nx)*cfg.deadZone;
+  const ay=Math.abs(ny)<cfg.deadZone?0:ny-Math.sign(ny)*cfg.deadZone;
+  st.trx=cfg.axisX?ay*cfg.rotMult:0;
+  st.try=cfg.axisY?ax*cfg.rotMult:0;
+  st.tpx=-ax*cfg.parallax;
+  st.tpy=-ay*cfg.parallax;
+}
+
+document.addEventListener('mousemove',e=>{
+  if(inputMode!=='mouse')return;
+  const nx=(e.clientX/window.innerWidth-0.5)*2,ny=-(e.clientY/window.innerHeight-0.5)*2;
+  setTracking(nx,ny);
+  $('sdot').classList.add('on');$('p-facestat').textContent='LOCKED';
+  $('p-nx').textContent=nx.toFixed(3);$('p-ny').textContent=ny.toFixed(3);
+});
+
+const webcamEl=$('webcam');let mpReady=false;
+function initMediaPipe(){
+  if(typeof FaceMesh==='undefined'||typeof Camera==='undefined'){setMouseMode();return;}
+  const fm=new FaceMesh({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/${f}`});
+  fm.setOptions({maxNumFaces:1,refineLandmarks:false,minDetectionConfidence:.5,minTrackingConfidence:.5});
+  fm.onResults(r=>{
+    if(inputMode!=='webcam')return;
+    if(r.multiFaceLandmarks&&r.multiFaceLandmarks.length>0){
+      const n=r.multiFaceLandmarks[0][1],nx=(n.x-.5)*2,ny=-(n.y-.5)*2;
+      setTracking(nx,ny);$('sdot').classList.add('on');$('p-facestat').textContent='LOCKED';
+      $('p-nx').textContent=nx.toFixed(3);$('p-ny').textContent=ny.toFixed(3);
+    }else{$('sdot').classList.remove('on');$('p-facestat').textContent='LOST';$('p-nx').textContent='——';$('p-ny').textContent='——';}
+  });
+  new Camera(webcamEl,{onFrame:async()=>{await fm.send({image:webcamEl});},width:640,height:480})
+    .start().then(()=>{mpReady=true;inputMode='webcam';webcamEl.classList.add('show');$('p-mode').textContent='WEBCAM';})
+    .catch(()=>setMouseMode());
+}
+function setMouseMode(){inputMode='mouse';webcamEl.classList.remove('show');$('p-mode').textContent='MOUSE';$('p-facestat').textContent='N/A';$('sdot').classList.remove('on');}
+$('modebtn').addEventListener('click',()=>{if(inputMode==='webcam')setMouseMode();else mpReady?(inputMode='webcam',webcamEl.classList.add('show'),$('p-mode').textContent='WEBCAM'):initMediaPipe();});
+initMediaPipe();
+
+// ═══════════════════════════════════════════════════════════════
+// Background canvas
+// ═══════════════════════════════════════════════════════════════
+const bgC=$('bgcanvas'),bgX=bgC.getContext('2d');
+let bgImg=null;
+function resizeBg(){bgC.width=window.innerWidth;bgC.height=window.innerHeight;}
+resizeBg();window.addEventListener('resize',resizeBg);
+
+function drawBg(){
+  const w=bgC.width,h=bgC.height;bgX.clearRect(0,0,w,h);
+  if(cfg.bgType==='color'){const[r,g,b]=cfg.bgColor;bgX.fillStyle=`rgb(${r*255|0},${g*255|0},${b*255|0})`;bgX.fillRect(0,0,w,h);}
+  else if(cfg.bgType==='gradient'){const a=cfg.bgAngle*Math.PI/180,x1=w/2-Math.cos(a)*w,y1=h/2-Math.sin(a)*h,x2=w/2+Math.cos(a)*w,y2=h/2+Math.sin(a)*h;const gr=bgX.createLinearGradient(x1,y1,x2,y2);gr.addColorStop(0,cfg.bgFrom);gr.addColorStop(1,cfg.bgTo);bgX.fillStyle=gr;bgX.fillRect(0,0,w,h);}
+  else if(cfg.bgType==='image'&&bgImg){bgX.save();if(cfg.bgBlur>0)bgX.filter=`blur(${cfg.bgBlur}px)`;bgX.globalAlpha=cfg.bgOpacity;const sc=Math.max(w/bgImg.width,h/bgImg.height),dx=(w-bgImg.width*sc)/2,dy=(h-bgImg.height*sc)/2;bgX.drawImage(bgImg,dx,dy,bgImg.width*sc,bgImg.height*sc);bgX.restore();}
+  else{bgX.fillStyle='#050810';bgX.fillRect(0,0,w,h);}
+}
+
+// ═══════════════════════════════════════════════════════════════
+// Render loop
+// ═══════════════════════════════════════════════════════════════
+let frameN=0;
+function render(){
+  requestAnimationFrame(render);frameN++;
+  drawBg();
+  const L=cfg.lerp;
+  st.crx+=(st.trx-st.crx)*L;st.cry+=(st.try-st.cry)*L;
+  st.cpx+=(st.tpx-st.cpx)*L;st.cpy+=(st.tpy-st.cpy)*L;
+  gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  if(cfg.backfaces)gl.disable(gl.CULL_FACE);else gl.enable(gl.CULL_FACE);
+  if(!sceneMeshes.length)return;
+  gl.useProgram(prog);
+  const asp=canvas.width/canvas.height;
+  const view=m4t(-st.cpx,-st.cpy,-4);
+  // tracking rotation × initial pose (Rx,Ry,Rz,scale,position)
+  const trackR=m4mul(m4ry(st.cry),m4rx(st.crx));
+  const initPose=m4mul(m4mul(m4mul(m4rx(cfg.mRx),m4ry(cfg.mRy)),m4rz(cfg.mRz)),m4s(cfg.mScale));
+  const model=m4mul(trackR,m4mul(m4t(cfg.mPx,cfg.mPy,cfg.mPz),initPose));
+  const mvp=m4mul(m4p(0.7854,asp,0.01,100),m4mul(view,model));
+  gl.uniformMatrix4fv(U.MVP,false,mvp);gl.uniformMatrix4fv(U.Model,false,model);
+  gl.uniform3f(U.Cam,st.cpx,st.cpy,4);
+  gl.uniform3fv(U.MCol,cfg.modelCol);
+  gl.uniform3fv(U.KCol,cfg.keyCol);gl.uniform1f(U.KInt,cfg.keyInt);
+  gl.uniform3fv(U.FCol,cfg.fillCol);gl.uniform1f(U.FInt,cfg.fillInt);
+  gl.uniform3fv(U.RCol,cfg.rimCol); gl.uniform1f(U.RInt,cfg.rimInt);
+  gl.uniform1f(U.AInt,cfg.ambInt);gl.uniform1f(U.Spec,cfg.specMult);gl.uniform1f(U.Shin,cfg.shininess);gl.uniform1f(U.RimW,cfg.rimWidth);
+
+  if(cfg.wireframe){
+    wireMeshes.forEach(wm=>{
+      gl.bindBuffer(gl.ARRAY_BUFFER,wm.buf);gl.enableVertexAttribArray(aPos);gl.vertexAttribPointer(aPos,3,gl.FLOAT,false,0,0);
+      gl.bindBuffer(gl.ARRAY_BUFFER,flatNB);gl.enableVertexAttribArray(aNorm);gl.vertexAttribPointer(aNorm,3,gl.FLOAT,false,0,0);
+      gl.drawArrays(gl.LINES,0,wm.count);
+    });
+  }else{
+    sceneMeshes.forEach(m=>{
+      gl.bindBuffer(gl.ARRAY_BUFFER,m.pb);gl.enableVertexAttribArray(aPos);gl.vertexAttribPointer(aPos,3,gl.FLOAT,false,0,0);
+      gl.bindBuffer(gl.ARRAY_BUFFER,m.nb);gl.enableVertexAttribArray(aNorm);gl.vertexAttribPointer(aNorm,3,gl.FLOAT,false,0,0);
+      if(m.indexed){gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,m.ib);gl.drawElements(gl.TRIANGLES,m.count,gl.UNSIGNED_SHORT,0);}
+      else gl.drawArrays(gl.TRIANGLES,0,m.count);
+    });
+  }
+
+  if(frameN%6===0){
+    $('p-rx').textContent=(st.crx*57.2958).toFixed(1)+'°';
+    $('p-ry').textContent=(st.cry*57.2958).toFixed(1)+'°';
+    $('p-rm').textContent=cfg.rotMult.toFixed(2)+'×';
+    $('p-lf').textContent=cfg.lerp.toFixed(2);
+  }
+}
+render();
+
+// ═══════════════════════════════════════════════════════════════
+// Settings panel wiring
+// ═══════════════════════════════════════════════════════════════
+$('settingsbtn').addEventListener('click',()=>$('settings').classList.toggle('open'));
+$('settings-close').addEventListener('click',()=>$('settings').classList.remove('open'));
+
+// collapsible sections
+document.querySelectorAll('.sec-hdr').forEach(h=>{
+  h.addEventListener('click',()=>{
+    h.nextElementSibling.classList.toggle('open');
+    h.querySelector('.sec-arr').classList.toggle('open');
+  });
+});
+
+// helper: slider + display + cfg update
+function sl(id,vid,dec,unit,fn){
+  const el=$(id),ve=$(vid);
+  el.addEventListener('input',()=>{const v=parseFloat(el.value);ve.textContent=v.toFixed(dec)+(unit||'');fn(v);});
+}
+
+// Tracking
+$('tog-tracking').addEventListener('change',e=>cfg.trackingOn=e.target.checked);
+sl('sl-rotation','v-rotation',2,'',v=>cfg.rotMult=v);
+sl('sl-parallax','v-parallax',3,'',v=>cfg.parallax=v);
+sl('sl-lerp','v-lerp',2,'',v=>cfg.lerp=v);
+sl('sl-deadzone','v-deadzone',3,'',v=>cfg.deadZone=v);
+$('tog-axisx').addEventListener('change',e=>{cfg.axisX=e.target.checked;if(!e.target.checked)st.trx=0;});
+$('tog-axisy').addEventListener('change',e=>{cfg.axisY=e.target.checked;if(!e.target.checked)st.try=0;});
+
+// Model transform
+sl('sl-rx','v-rx',0,'°',v=>cfg.mRx=v*Math.PI/180);
+sl('sl-ry','v-ry',0,'°',v=>cfg.mRy=v*Math.PI/180);
+sl('sl-rz','v-rz',0,'°',v=>cfg.mRz=v*Math.PI/180);
+sl('sl-px','v-px',2,'',v=>cfg.mPx=v);
+sl('sl-py','v-py',2,'',v=>cfg.mPy=v);
+sl('sl-pz','v-pz',2,'',v=>cfg.mPz=v);
+sl('sl-scale','v-scale',2,'',v=>cfg.mScale=v);
+$('btn-resetxform').addEventListener('click',()=>{
+  ['sl-rx','sl-ry','sl-rz','sl-px','sl-py','sl-pz'].forEach(id=>$(id).value=0);
+  $('sl-scale').value=1;
+  ['v-rx','v-ry','v-rz'].forEach(id=>$(id).textContent='0°');
+  ['v-px','v-py','v-pz'].forEach(id=>$(id).textContent='0.00');
+  $('v-scale').textContent='1.00';
+  cfg.mRx=cfg.mRy=cfg.mRz=cfg.mPx=cfg.mPy=cfg.mPz=0;cfg.mScale=1;
+});
+
+// Lighting
+sl('sl-key','v-key',2,'',v=>cfg.keyInt=v);
+sl('sl-fill','v-fill',2,'',v=>cfg.fillInt=v);
+sl('sl-rim','v-rim',2,'',v=>cfg.rimInt=v);
+sl('sl-amb','v-amb',2,'',v=>cfg.ambInt=v);
+$('col-key').addEventListener('input',e=>cfg.keyCol=hexToRgb(e.target.value));
+$('col-fill').addEventListener('input',e=>cfg.fillCol=hexToRgb(e.target.value));
+$('col-rim').addEventListener('input',e=>cfg.rimCol=hexToRgb(e.target.value));
+$('col-model').addEventListener('input',e=>cfg.modelCol=hexToRgb(e.target.value));
+
+// Render
+sl('sl-specular','v-specular',2,'',v=>cfg.specMult=v);
+sl('sl-shininess','v-shininess',0,'',v=>cfg.shininess=v);
+sl('sl-rimwidth','v-rimwidth',1,'',v=>cfg.rimWidth=v);
+$('tog-wire').addEventListener('change',e=>cfg.wireframe=e.target.checked);
+$('tog-backface').addEventListener('change',e=>cfg.backfaces=e.target.checked);
+
+// Background
+$('sel-bgtype').addEventListener('change',e=>{
+  cfg.bgType=e.target.value;
+  $('bg-color-ctrl').style.display=e.target.value==='color'?'flex':'none';
+  $('bg-gradient-ctrl').style.display=e.target.value==='gradient'?'block':'none';
+  $('bg-image-ctrl').style.display=e.target.value==='image'?'block':'none';
+});
+$('col-bg').addEventListener('input',e=>cfg.bgColor=hexToRgb(e.target.value));
+$('col-bg-from').addEventListener('input',e=>cfg.bgFrom=e.target.value);
+$('col-bg-to').addEventListener('input',e=>cfg.bgTo=e.target.value);
+sl('sl-bg-angle','v-bg-angle',0,'°',v=>cfg.bgAngle=v);
+sl('sl-bg-opacity','v-bg-opacity',2,'',v=>cfg.bgOpacity=v);
+sl('sl-bg-blur','v-bg-blur',1,'px',v=>cfg.bgBlur=v);
+function setBgImage(f){if(!f||!f.type.startsWith('image/'))return;const url=URL.createObjectURL(f);bgImg=new Image();bgImg.onload=()=>URL.revokeObjectURL(url);bgImg.src=url;}
+$('bg-file').addEventListener('change',e=>setBgImage(e.target.files[0]));
+const bgdrop=$('bgdrop');
+bgdrop.addEventListener('dragover',e=>{e.preventDefault();bgdrop.style.borderColor='#00e5ff';});
+bgdrop.addEventListener('dragleave',()=>bgdrop.style.borderColor='');
+bgdrop.addEventListener('drop',e=>{e.preventDefault();bgdrop.style.borderColor='';const f=e.dataTransfer.files[0];setBgImage(f);cfg.bgType='image';$('sel-bgtype').value='image';$('bg-color-ctrl').style.display='none';$('bg-image-ctrl').style.display='block';});
+
+// Interface
+$('tog-scanlines').addEventListener('change',e=>{document.body.classList.toggle('no-scanlines',!e.target.checked);});
+$('tog-hud').addEventListener('change',e=>{const d=e.target.checked?'':'none';['panel-left','panel-right','hdr','botbar'].forEach(id=>$(id).style.display=d);});
+$('tog-xhair').addEventListener('change',e=>{const d=e.target.checked?'':'none';$('xh-v').style.display=d;$('xh-h').style.display=d;});
+$('tog-border').addEventListener('change',e=>{document.body.style.setProperty('--after-display',e.target.checked?'block':'none');
+  // toggle body::after (frame border) via a class
+  document.body.classList.toggle('no-border',!e.target.checked);
+});
+$('tog-corners').addEventListener('change',e=>{document.querySelectorAll('.crn').forEach(c=>c.style.display=e.target.checked?'':'none');});
+</script>
+<style>body.no-border::after{display:none;}</style>
+</body>
+</html>
